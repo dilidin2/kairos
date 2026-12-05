@@ -1,0 +1,26 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+      - name: build
+        run: |
+          nimble build -d:release
+      - name: package
+        run: |
+          BIN=$(find . -type f -name kairos -perm -u+x | head -1)
+          cp "$BIN" kairos-linux-x86_64
+          sha256sum kairos-linux-x86_64 > kairos-linux-x86_64.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            kairos-linux-x86_64
+            kairos-linux-x86_64.sha256
