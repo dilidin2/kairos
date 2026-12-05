@@ -20,7 +20,7 @@ const DEFAULT_CONFIG_JSON* = """
     "max_tokens": 4096
   },
   "quest_system": { "enabled": false, "periodic_quest_call": 1, "llm_active": false },
-  "peerbus": { "host": "127.0.0.1", "port": 8310, "kind": "games", "peers": {}
+  "peerbus": { "host": "127.0.0.1", "port": 8310, "kind": "games", "peers": { "lexis": "http://127.0.0.1:8311" }
   }
 }
 """
