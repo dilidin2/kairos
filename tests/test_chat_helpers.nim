@@ -86,7 +86,6 @@ proc mockAdd(path: string, code: int, body: string) =
 
 proc useMockHttp(port: Port) =
   HelixBaseUrl = "http://127.0.0.1:" & $int(port) & "/helix"
-  TwitchOAuthTokenUrl = "http://127.0.0.1:" & $int(port) & "/oauth2/token"
 
 proc makeChat(): TwitchChat =
   let t = TokenSet(accessToken: "fake-token", refreshToken: "fake-rt",

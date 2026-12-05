@@ -26,14 +26,8 @@ var
   DataDir* = paths.dataDir()
   ConfigPath* = paths.configDir() / "bot_config.json"
 
-const
-  ## Note: "channel:manage:chat" was removed by Twitch (replaced by
-  ## "channel:bot", which only works with an app access token). To send
-  ## messages with a user access token, "user:write:chat" is enough.
-  BroadcasterScopes* = @["user:read:chat", "user:write:chat"]
-  ## The bot also requires `moderator:manage:chat_messages` for !vanish
-  ## (the broadcaster must have added it as a moderator: /mod <bot>).
-  BotScopes* = @["user:read:chat", "user:write:chat", "moderator:manage:chat_messages"]
+# Scopes are NOT here anymore: the twitch-auth CLI owns the fleet scope
+# contract (BROADCASTER_SCOPES / BOT_SCOPES in the twitch-auth crate).
 
 proc shutdownHandler() {.noconv.} =
   ## Synchronous handler for Ctrl+C / SIGTERM: completes shutdownFuture
@@ -49,7 +43,8 @@ proc parseCliArgs*(params: seq[string] = commandLineParams()): bool =
   false
 
 proc checkBroadcasterTokenExists*(): bool =
-  ## Checks whether broadcaster_token.json exists
+  ## Checks whether the broadcaster account has a token in the shared
+  ## twitch-auth store
   fileExists(tokenPath(tkBroadcaster))
 
 proc resolveIds*(token: TokenSet, config: BotConfig, tokenKind: TokenKind): Future[(string, string)] {.async.} =
@@ -64,11 +59,11 @@ proc resolveIds*(token: TokenSet, config: BotConfig, tokenKind: TokenKind): Futu
     result = (u.id, token.userId)
 
 proc bootstrap*(
-    tokenKind: TokenKind, scopes: seq[string]
+    tokenKind: TokenKind
 ): Future[(BotConfig, TwitchChat, CommandRouter, TrophyTracker, AttemptTracker, PluginPlatform)] {.async.} =
   ## Runs the full bootstrap: auth, config, trackers, router, chat, plugins
   botStartTime = now().toTime()
-  let token = await authenticate(tokenKind, scopes)
+  let token = await authenticate(tokenKind)
   let config = loadConfig(ConfigPath)
   initLogger()
   info "Config loaded: bot=", config.botName, " channel=", config.channel,
@@ -165,20 +160,17 @@ proc main() {.async.} =
   seedDefaults()
   let isBot = parseCliArgs()
   var tokenKind: TokenKind
-  var scopes: seq[string]
   if not isBot:
     tokenKind = tkBroadcaster
-    scopes = BroadcasterScopes
   else:
     if not checkBroadcasterTokenExists():
       echo "You must first run the bot without the flag to authorize the broadcaster account."
       quit(1)
     tokenKind = tkBot
-    scopes = BotScopes
 
   echo "Starting up (", tokenKindToString(tokenKind), ")..."
   let (_, chat, router, trophyTracker, attemptTracker, platform) =
-    await bootstrap(tokenKind, scopes)
+    await bootstrap(tokenKind)
   botStartTime = now().toTime()
   setControlCHook(shutdownHandler)
   when defined(posix):

@@ -1,4 +1,4 @@
-import std/[asyncdispatch, json, strutils, times, logging]
+import std/[asyncdispatch, json, strutils, times, logging, options]
 import ws
 
 import ../config/config
@@ -128,16 +128,23 @@ proc parseChatMessage*(chat: TwitchChat, event: JsonNode): ChatMessage =
 proc withFreshToken*(chat: TwitchChat,
                     call: proc (accessToken: string): Future[void] {.async.}): Future[void] {.async.} =
   ## Runs `call` with the current access token; on TokenExpiredError it
-  ## refreshes and persists the token, then retries ONCE with the new one
+  ## asks the twitch-auth CLI to refresh the shared store, reloads the token,
+  ## then retries ONCE with the new one
   try:
     await call(chat.token.accessToken)
   except TokenExpiredError:
-    # expired token: refresh and retry ONCE
-    warn "Token expired, refreshing..."
-    let newToken = await refreshToken(chat.token)
-    chat.token = newToken
-    saveToken(chat.kind, newToken)
-    await call(newToken.accessToken)
+    # expired token: refresh through the shared CLI and retry ONCE
+    warn "Token expired, refreshing via twitch-auth..."
+    let code = runAuthCli("refresh " & tokenKindToString(chat.kind))
+    if code != 0:
+      raise newException(TokenExpiredError,
+        "twitch-auth refresh failed (exit " & $code & ")")
+    let reloaded = loadToken(chat.kind)
+    if not reloaded.isSome:
+      raise newException(TokenExpiredError,
+        "no token in the shared store after refresh")
+    chat.token = reloaded.get()
+    await call(chat.token.accessToken)
 
 proc handleSessionWelcome*(chat: TwitchChat, data: JsonNode) {.async.} =
   ## session_welcome: saves the session_id and subscribes to channel.chat.message

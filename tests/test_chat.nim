@@ -8,10 +8,10 @@ import ../src/kairosbot/twitch/chat
 import ../src/kairosbot/twitch/auth
 import ../src/kairosbot/twitch/helix
 
-# The refresh tests call saveToken: redirect DataDir to a temp
-# dir so they do not overwrite the real data/bot_token.json
-auth.DataDir = getTempDir() / "kairos_test_chat_data"
-createDir(auth.DataDir)
+# The refresh tests call saveToken: redirect StoreDir to a temp dir so they
+# do not touch the real fleet store
+auth.StoreDir = getTempDir() / "kairos_test_chat_data"
+createDir(auth.StoreDir)
 
 # --- Mock WebSocket server (handmade: handshake + text frames) -----------
 
@@ -210,7 +210,6 @@ proc httpMockAdd(path: string, code: int, body: string) =
 
 proc useMockHttp(port: Port) =
   HelixBaseUrl = "http://127.0.0.1:" & $int(port) & "/helix"
-  TwitchOAuthTokenUrl = "http://127.0.0.1:" & $int(port) & "/oauth2/token"
 
 ## Waits (with an active event loop!) for the condition to become true.
 ## It must be async: a synchronous sleep() here would starve the event loop
@@ -357,10 +356,32 @@ suite "Chat":
     check mockRequests[0][1].contains("111")
     check mockRequests[0][1].contains("777")
 
-  test "sendMessage 401 -> refresh -> successful retry":
+  test "sendMessage 401 -> CLI refresh -> successful retry":
+    # Refresh now goes through the twitch-auth CLI, not HTTP. Install a fake
+    # `twitch-auth` on PATH that rewrites the store token, so the whole
+    # wiring is exercised: 401 -> CLI -> reload from store -> retry.
+    let storeDir = getTempDir() / "kairos_test_chat_refresh"
+    removeDir(storeDir)
+    createDir(storeDir)
+    let binDir = getTempDir() / "kairos_test_chat_bin"
+    removeDir(binDir)
+    createDir(binDir)
+    let expiryMs = int((epochTime() + 3600) * 1000)
+    writeFile(binDir / "twitch-auth",
+      "#!/bin/sh\n" &
+      "cat > " & storeDir / "bot.json" & " <<EOF\n" &
+      "{\"access_token\":\"token-nuovo\",\"refresh_token\":\"rt-nuovo\",\"expires_at\":" & $expiryMs &
+      ",\"scope\":\"a\",\"user_login\":\"botacc\",\"user_id\":\"777\"}\nEOF\n")
+    discard execShellCmd("chmod +x " & binDir / "twitch-auth")
+
+    let oldPath = getEnv("PATH", "")
+    putEnv("PATH", binDir & ":" & oldPath)
+    defer: putEnv("PATH", oldPath)
+    let savedStore = auth.StoreDir
+    auth.StoreDir = storeDir
+    defer: auth.StoreDir = savedStore
+
     httpMockOne("/helix/chat/messages", 401, """{"message":"Invalid token"}""")
-    httpMockAdd("/oauth2/token", 200,
-      """{"access_token":"token-nuovo","refresh_token":"rt-nuovo","expires_in":3600,"scope":"a"}""")
     httpMockAdd("/helix/chat/messages", 200, """{"data":[{"message_id":"abc","is_sent":true,"drop_reason":null}]}""")
     useMockHttp(Port(18773))
     discard waitFor(startHttpServer(Port(18773)))
