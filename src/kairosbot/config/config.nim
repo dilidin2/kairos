@@ -4,6 +4,27 @@ import ../paths
 
 const TwitchClientId* = "tjnzi3fcugetb3ma04raaqqwu2st8o"
 
+## Written once on first run so bot_config.json exists and is editable.
+const DEFAULT_CONFIG_JSON* = """
+{
+  "bot_name": "spellacervi",
+  "channel": "",
+  "command_prefix": "!",
+  "cooldown_default": 30,
+  "bot_language": "it",
+  "llm_server": {
+    "base_url": "http://localhost:8080/v1",
+    "model": "gemma",
+    "api_key": "dummy",
+    "temperature": 0.6,
+    "max_tokens": 4096
+  },
+  "quest_system": { "enabled": false, "periodic_quest_call": 1, "llm_active": false },
+  "peerbus": { "host": "127.0.0.1", "port": 8310, "kind": "games", "peers": {}
+  }
+}
+"""
+
 type
   LlmServerConfig* = object
     ## OpenAI-compatible client (llama.cpp, Ollama, OpenAI, Groq, ...).
@@ -123,6 +144,11 @@ proc loadMessages(dir: string): Table[string, string] =
 proc loadConfig*(path: string = paths.configDir() / "bot_config.json"): BotConfig =
   ## Loads and validates the configuration from bot_config.json
   ## (only the truly global: each plugin carries its own commands)
+  if not fileExists(path):
+    let parent = path.parentDir
+    if parent.len > 0 and not dirExists(parent):
+      createDir(parent)
+    writeFile(path, DEFAULT_CONFIG_JSON)
   let json = loadJson(path)
 
   const needed = ["bot_name", "channel", "command_prefix", "cooldown_default", "llm_server", "quest_system", "peerbus"]
