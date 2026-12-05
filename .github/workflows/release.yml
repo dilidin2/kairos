@@ -13,7 +13,7 @@ jobs:
       - uses: jiro4989/setup-nim-action@v2
       - name: build
         run: |
-          nimble build -d:release
+          nimble build
       - name: package
         run: |
           BIN=$(find . -type f -name kairos -perm -u+x | head -1)
