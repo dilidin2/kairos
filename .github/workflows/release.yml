@@ -11,9 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jiro4989/setup-nim-action@v2
+      - name: codegen
+        run: |
+          nim c tools/gen_plugins.nim
+          tools/gen_plugins
       - name: build
         run: |
-          nimble build
+          nimble build -d:release
       - name: package
         run: |
           BIN=$(find . -type f -name kairos -perm -u+x | head -1)
