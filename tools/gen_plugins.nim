@@ -27,8 +27,9 @@ for n in names:
 agg.add("\nimport kairosbot/plugin\n")
 agg.add("\nproc registerAllPlugins*(platform: PluginPlatform) =\n")
 for n in names:
+  # no dir baked in: the context resolves configDir/plugins/<name> (XDG)
   agg.add("  " & n.toLowerAscii() & "_cmd.register(newPluginContext(platform, \"" &
-          n & "\", dir = \"commands/" & n & "\"))\n")
+          n & "\"))\n")
 
 writeFile(outFile, agg)
 echo "Generated ", outFile, " with ", $names.len, " plugin(s): ",

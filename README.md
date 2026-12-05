@@ -51,9 +51,15 @@ nimble install
 
 ## Configuration
 
-`config/bot_config.json.example` is copied to `config/bot_config.json` automatically on first run — edit the values afterwards.
+Kairos follows the **XDG Base Directory** spec (`XDG_*_HOME` overrides respected):
 
-The token files (`data/bot_token.json`, `data/broadcaster_token.json`) are created automatically after Twitch OAuth. Each plugin folder in `commands/` ships `.example` copies of its JSON files (`commands.json`, data files); they are also copied to the real filenames on first run. The `config.json` files in each plugin folder have the "enabled" key on true by default; edit those files to disable a specific plugin by setting it to false.
+| Path | Contents |
+| --- | --- |
+| `~/.config/kairos/` | `bot_config.json`, `messages.json`, `plugins/<name>/` (per-plugin JSON files) |
+| `~/.local/share/kairos/` | OAuth tokens, trophies, attempts, plugin state |
+| `~/.local/state/kairos/` | daily log files |
+
+On first run, the `.example` templates shipped in the repo (`config/` and `commands/<plugin>/`) are copied to the matching files under `~/.config/kairos/` — edit those. The token files (`bot_token.json`, `broadcaster_token.json` under `~/.local/share/kairos/`) are created automatically after Twitch OAuth. The per-plugin `config.json` files have the "enabled" key on true by default; set it to false to disable a plugin.
 
 Set the `TwitchClientId` in `src/kairosbot/config/config.nim` if you plan on forking and using your client id.
 

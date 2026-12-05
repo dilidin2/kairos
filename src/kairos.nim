@@ -3,6 +3,7 @@ import std/[asyncdispatch, os, strutils, logging, times, tables]
 when defined(posix):
   import posix
 
+import kairosbot/paths
 import kairosbot/config/config
 import kairosbot/twitch/auth
 import kairosbot/twitch/helix
@@ -20,9 +21,10 @@ import kairosbot/utils/logger
 var
   shutdownFuture*: Future[void] = newFuture[void]("shutdown")
   botStartTime*: times.Time
-  ## `var` (not `const`) so tests can redirect these to temporary directories
-  DataDir* = "data"
-  ConfigPath* = "config/bot_config.json"
+  ## `var` (not `const`) so tests can redirect these to temporary directories.
+  ## Defaults follow the XDG Base Directory spec (see kairosbot/paths.nim)
+  DataDir* = paths.dataDir()
+  ConfigPath* = paths.configDir() / "bot_config.json"
 
 const
   ## Note: "channel:manage:chat" was removed by Twitch (replaced by
@@ -91,7 +93,8 @@ proc bootstrap*(
   # plugin platform + auto-registration (generated at build time)
   let platform = newPluginPlatform(
     router, trophyTracker, attemptTracker, DataDir,
-    token.userLogin, broadcasterId, botId, config.channel, peerBus)
+    token.userLogin, broadcasterId, botId, config.channel, peerBus,
+    configDir = paths.configDir())
   registerAllPlugins(platform)
   info "Startup complete: ", $platform.router.registry.commands.len,
        " command(s) registered"
@@ -125,19 +128,37 @@ proc runBot*(
   await shutdownFuture
   await shutdown(chat, trophyTracker, attemptTracker, platform)
 
+proc seedExample(example: string, target: string): bool =
+  ## Copies one .example template to target (missing parent dirs included)
+  ## if the target does not exist yet; returns true if a file was created
+  if fileExists(target):
+    return false
+  createDir(target.parentDir)
+  copyFile(example, target)
+  true
+
 proc seedDefaults() =
-  ## Seeds config/ and commands/ from .example templates (only missing files)
+  ## Seeds the XDG config dir (~/.config/kairos) from the repo .example
+  ## templates (only missing files):
+  ## - config/*.example            -> <configDir>/<name>
+  ## - commands/<p>/*.example      -> <configDir>/plugins/<p>/<name>
   var created = 0
-  for dir in @["config", "commands"]:
-    if dirExists(dir):
-      for f in walkDirRec(dir):
-        if f.endsWith(".example"):
-          let target = f[0 ..^ 9]  # strip ".example" (highIndex ^N removes N-1 chars)
-          if not fileExists(target):
-            copyFile(f, target)
-            inc created
+  if dirExists("config"):
+    for f in walkFiles("config/*.example"):
+      # splitFile keeps ".json" inside name (".example" is the ext)
+      let name = splitFile(f).name
+      if seedExample(f, paths.configDir() / name):
+        inc created
+  if dirExists("commands"):
+    for f in walkDirRec("commands"):
+      if not f.endsWith(".example"):
+        continue
+      let plugin = splitFile(splitFile(f).dir).name  # commands/<name>/file.example
+      if seedExample(f, paths.pluginsConfigDir() / plugin / splitFile(f).name):
+        inc created
   if created > 0:
-    echo "Created ", created, " default file(s) from .example templates"
+    echo "Created ", created, " default file(s) from .example templates in ",
+         paths.configDir()
 
 proc main() {.async.} =
   ## Main function: CLI parsing, bootstrap, start, wait for shutdown

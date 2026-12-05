@@ -58,6 +58,9 @@ type
     broadcasterId*: string
     botId*: string
     channel*: string
+    configDir*: string
+    ## XDG config dir (~/.config/kairos): plugin user files live in
+    ## `configDir/plugins/<name>/`
     services*: Table[string, Service]
     windowGuard*: WindowGuard
     timers*: seq[PlatformTimer]
@@ -70,8 +73,8 @@ type
     platform*: PluginPlatform
     name*: string
     dir*: string
-    ## Plugin directory (`commands/<name>`): data files
-    ## (commands.json, content.json, ...) live here
+    ## Plugin user-file directory (`configDir/plugins/<name>`):
+    ## user-editable JSON files (commands.json, content.json, ...) live here
     statePath*: string
     ## Path `data/<name>.json`: persistence owned by the plugin
 
@@ -84,7 +87,8 @@ proc newPluginPlatform*(
     broadcasterId: string,
     botId: string,
     channel: string,
-    peerBus: PeerBus = nil
+    peerBus: PeerBus = nil,
+    configDir: string = ""
 ): PluginPlatform =
   ## Creates the shared platform on which contexts are built
   result = PluginPlatform(
@@ -96,6 +100,7 @@ proc newPluginPlatform*(
     broadcasterId: broadcasterId,
     botId: botId,
     channel: channel,
+    configDir: configDir,
     services: initTable[string, Service](),
     windowGuard: newWindowGuard(),
     timers: @[],
@@ -105,12 +110,17 @@ proc newPluginPlatform*(
 
 proc newPluginContext*(platform: PluginPlatform, name: string,
                        dir: string = ""): PluginContext =
-  ## Creates a plugin context: `statePath` points to `data/<name>.json`,
-  ## `dir` is the plugin folder (passed by the generator at build time)
+  ## Creates a plugin context: `statePath` points to `<dataDir>/<name>.json`,
+  ## `dir` defaults to the XDG plugin folder `configDir/plugins/<name>`;
+  ## an explicit `dir` overrides it (used by tests with repo paths)
+  let pluginDir =
+    if dir.len > 0: dir
+    elif platform.configDir.len > 0: platform.configDir / "plugins" / name
+    else: ""
   result = PluginContext(
     platform: platform,
     name: name,
-    dir: dir,
+    dir: pluginDir,
     statePath: platform.dataDir / (name & ".json")
   )
 

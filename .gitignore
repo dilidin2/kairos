@@ -10,17 +10,14 @@ tests/test_*
 # Generated plugin aggregator
 generated/
 
-# Personal config files (the .example versions are tracked)
+# Runtime files now live in the XDG dirs (~/.config/kairos, ~/.local/share/kairos,
+# ~/.local/state/kairos). Legacy in-repo copies kept for tests:
 config/*.json
 !config/*.json.example
 data/*.json
 !data/*.json.example
-
-# Plugin commands/data files (the .example versions are tracked)
 commands/*/*.json
 !commands/*/*.json.example
-
-# Logs
 logs/
 
 # IDE

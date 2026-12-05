@@ -99,7 +99,7 @@ if paramCount() >= 1: mode = paramStr(1)
 if paramCount() >= 2: runs = parseInt(paramStr(2))
 if paramCount() >= 3: ticks = parseInt(paramStr(3))
 
-let cfg = parseJson(readFile("commands/stocks/stocks.json"))
+let cfg = parseJson(readFile(getConfigHome() / "kairos" / "plugins" / "stocks" / "stocks.json"))
 var stocks: seq[OStock] = @[]
 for item in cfg["stocks"]:
   let p = item["price"].getFloat

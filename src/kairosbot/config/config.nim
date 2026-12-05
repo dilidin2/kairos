@@ -1,5 +1,6 @@
 import std/[json, tables, os]
 import ../data/persistence
+import ../paths
 
 const TwitchClientId* = "tjnzi3fcugetb3ma04raaqqwu2st8o"
 
@@ -119,7 +120,7 @@ proc loadMessages(dir: string): Table[string, string] =
     if value.kind == JString:
       result[key] = value.getStr
 
-proc loadConfig*(path: string = "config/bot_config.json"): BotConfig =
+proc loadConfig*(path: string = paths.configDir() / "bot_config.json"): BotConfig =
   ## Loads and validates the configuration from bot_config.json
   ## (only the truly global: each plugin carries its own commands)
   let json = loadJson(path)

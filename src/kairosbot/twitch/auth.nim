@@ -3,6 +3,7 @@ import std/collections/sequtils
 
 import ../config/config
 import ../data/persistence
+import ../paths
 import helix
 
 type
@@ -33,8 +34,9 @@ const
   TokenExpiryMarginSec* = 60.0
 
 var
-  ## `var` (not `const`) so tests can redirect these
-  DataDir* = "data"
+  ## `var` (not `const`) so tests can redirect these; default is the XDG
+  ## data dir (see kairosbot/paths.nim)
+  DataDir* = paths.dataDir()
   TwitchOAuthDeviceUrl* = "https://id.twitch.tv/oauth2/device"
   TwitchOAuthTokenUrl* = "https://id.twitch.tv/oauth2/token"
 

@@ -1,12 +1,13 @@
 import std/[logging, os, times, dirs]
+import ../paths
 
 ## Logger on console + file with manual daily rotation.
 ##
 ## `std/logging` does not do rotation: here we use one file per day
-## (`logs/kairos-YYYY-MM-DD.log`) and at startup we delete the files older
-## than a threshold (`cleanupOldLogs`).
+## (`<stateDir>/kairos-YYYY-MM-DD.log`, XDG state dir) and at startup we
+## delete the files older than a threshold (`cleanupOldLogs`).
 
-var LogDir* = "logs"
+var LogDir* = paths.stateDir()
 
 const LogFilePrefix = "kairos-"
 
