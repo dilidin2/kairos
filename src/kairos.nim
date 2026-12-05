@@ -164,8 +164,8 @@ proc main() {.async.} =
     tokenKind = tkBroadcaster
   else:
     if not checkBroadcasterTokenExists():
-      echo "You must first run the bot without the flag to authorize the broadcaster account."
-      quit(1)
+      echo "No broadcaster token yet; running device-flow authorization..."
+      discard await authenticate(tkBroadcaster)
     tokenKind = tkBot
 
   echo "Starting up (", tokenKindToString(tokenKind), ")..."
