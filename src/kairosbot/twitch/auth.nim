@@ -108,6 +108,10 @@ proc authenticate*(kind: TokenKind): Future[TokenSet] {.async.} =
     info "No token in the shared store, asking twitch-auth to log in (",
          tokenKindToString(kind), ")"
     let code = runAuthCli("login " & tokenKindToString(kind))
+    if code == 127:
+      raise newException(OAuthError,
+        "twitch-auth CLI not found on PATH. Install it with: " &
+        "cargo install --git https://github.com/dilidin2/twitch-auth")
     if code != 0:
       raise newException(OAuthError,
         "twitch-auth login failed (exit " & $code &
@@ -116,6 +120,10 @@ proc authenticate*(kind: TokenKind): Future[TokenSet] {.async.} =
   if opt.isSome and isTokenExpired(opt.get()):
     info tokenKindToString(kind) & " token expired, asking twitch-auth to refresh"
     let code = runAuthCli("refresh " & tokenKindToString(kind))
+    if code == 127:
+      raise newException(OAuthError,
+      "twitch-auth CLI not found on PATH. Install it with: " &
+      "cargo install --git https://github.com/dilidin2/twitch-auth")
     if code != 0:
       raise newException(OAuthError,
         "twitch-auth refresh failed (exit " & $code & "); re-login required: " &
