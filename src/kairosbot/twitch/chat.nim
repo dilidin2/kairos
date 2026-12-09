@@ -155,7 +155,7 @@ proc handleSessionWelcome*(chat: TwitchChat, data: JsonNode) {.async.} =
   try:
     await withFreshToken(chat, proc (token: string) {.async.} =
       await subscribeToChatMessages(
-        token, TwitchClientId,
+        token,
         chat.broadcasterId, chat.botId, chat.sessionId))
     info "channel.chat.message subscription succeeded"
   except CatchableError as e:

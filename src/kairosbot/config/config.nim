@@ -2,7 +2,11 @@ import std/[json, tables, os]
 import ../data/persistence
 import ../paths
 
-const TwitchClientId* = "tjnzi3fcugetb3ma04raaqqwu2st8o"
+## The Twitch client ID is no longer hardcoded here: Helix calls resolve it
+## from the shared fleet store via `fleetClientId()` (twitch/auth.nim), the
+## same source of truth as the twitch-auth crate. A stale hardcoded client
+## makes every Helix request fail with 401 "Client ID and OAuth token do not
+## match" once tokens are issued by the fleet client.
 
 ## Written once on first run so bot_config.json exists and is editable.
 const DEFAULT_CONFIG_JSON* = """

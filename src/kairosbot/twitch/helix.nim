@@ -1,6 +1,6 @@
 import std/[asyncdispatch, httpclient, json, strutils, uri, tables, logging]
 
-import ../config/config
+import ../twitch/auth
 
 type
   UserInfo* = object
@@ -44,16 +44,20 @@ proc makeHelixRequest*(
     path: string,
     body: JsonNode = nil,
     query: Table[string, string] = initTable[string, string](),
-    clientId: string = TwitchClientId
+    clientId: string = ""
 ): Future[JsonNode] {.async.} =
   ## Performs a Helix request with standard headers and error handling:
   ## - 2xx    → JsonNode of the response (empty object if body is empty)
   ## - 401    → TokenExpiredError
   ## - 429    → HelixRateLimitError
   ## - other  → HelixError with the HTTP code
+  ##
+  ## `clientId` empty: resolved via `fleetClientId()` (shared fleet store).
 
   let client = newAsyncHttpClient()
   defer: client.close()
+
+  let cid = if clientId.len == 0: fleetClientId() else: clientId
 
   var url = HelixBaseUrl & path
   if query.len > 0:
@@ -63,7 +67,7 @@ proc makeHelixRequest*(
     url &= "?" & encodeQuery(q)
 
   var headers = newHttpHeaders()
-  headers.add("Client-Id", clientId)
+  headers.add("Client-Id", cid)
   headers.add("Authorization", "Bearer " & token)
 
   var reqBody = ""
@@ -152,12 +156,13 @@ proc getEventSubWebSocketUrl*(): string =
 
 proc subscribeToChatMessages*(
     token: string,
-    clientId: string,
     broadcasterId: string,
     botId: string,
-    sessionId: string
+    sessionId: string,
+    clientId: string = ""
 ): Future[void] {.async.} =
   ## POST /helix/eventsub/subscriptions - subscribes to channel.chat.message
+  ## Empty `clientId`: resolved via the shared fleet store (fleetClientId).
   let body = %*{
     "type": "channel.chat.message",
     "version": "1",

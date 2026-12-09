@@ -34,6 +34,28 @@ var
   ## `const`) so tests can redirect it.
   StoreDir* = defaultStoreDir()
 
+const FleetClientIdFallback* = "3mi35lx57w9ln6c9ife3a62jg4gyxn"
+
+proc fleetClientId*(): string =
+  ## Fleet-wide Twitch client ID. Same resolution order as the twitch-auth
+  ## crate: TWITCH_CLIENT_ID env var first, then the shared argus env file
+  ## (~/.local/state/argus/.env), then the hardcoded fallback. Helix rejects
+  ## tokens whose issuing client differs from the Client-Id header (401
+  ## "Client ID and OAuth token do not match"), so this must match the
+  ## client the fleet store tokens were issued by.
+  let envVal = getEnv("TWITCH_CLIENT_ID")
+  if envVal.len > 0:
+    return envVal
+  let envFile = StoreDir.parentDir / ".env"
+  if fileExists(envFile):
+    for line in readFile(envFile).splitLines():
+      let t = line.strip()
+      if t.startsWith("TWITCH_CLIENT_ID="):
+        let v = t["TWITCH_CLIENT_ID=".len .. ^1].strip(chars = {'"', '\''})
+        if v.len > 0:
+          return v
+  return FleetClientIdFallback
+
 # --- Shared store I/O -----------------------------------------------------------
 # The store format is owned by the twitch-auth crate:
 #   {access_token, refresh_token, expires_at (epoch MILLISECONDS),
