@@ -59,7 +59,7 @@ proc fleetClientId*(): string =
 # --- Shared store I/O -----------------------------------------------------------
 # The store format is owned by the twitch-auth crate:
 #   {access_token, refresh_token, expires_at (epoch MILLISECONDS),
-#    scope (space-separated string), user_login, user_id}
+#    scopes (space-separated string), user_login, user_id}
 
 proc tokenPath*(kind: TokenKind): string =
   ## The shared store file for the given account
@@ -73,8 +73,8 @@ proc loadToken*(kind: TokenKind): Option[TokenSet] =
   let node = loadJson(tokenPath(kind))
   if node.hasKey("access_token") and node["access_token"].kind == JString:
     var scopes: seq[string] = @[]
-    if node.hasKey("scope") and node["scope"].kind == JString:
-      scopes = node["scope"].getStr.split(' ').filterIt(it.len > 0)
+    if node.hasKey("scopes") and node["scopes"].kind == JString:
+      scopes = node["scopes"].getStr.split(' ').filterIt(it.len > 0)
     result = some(TokenSet(
       accessToken: node["access_token"].getStr,
       refreshToken: node["refresh_token"].getStr,
@@ -93,7 +93,7 @@ proc saveToken*(kind: TokenKind, token: TokenSet) =
     "access_token": token.accessToken,
     "refresh_token": token.refreshToken,
     "expires_at": int(token.expiresAt * 1000.0),
-    "scope": token.scope.join(" "),
+    "scopes": token.scope.join(" "),
     "user_login": token.userLogin,
     "user_id": token.userId
   }

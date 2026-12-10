@@ -41,10 +41,10 @@ suite "Auth":
     check loaded.get().userId == "42"
 
     # the file on disk uses the twitch-auth store format: expires_at in
-    # epoch MILLISECONDS, scope as a space-separated string
+    # epoch MILLISECONDS, scopes as a space-separated string
     let raw = parseFile(tokenPath(tkBroadcaster))
     check raw["expires_at"].getInt == 1234567890000
-    check raw["scope"].getStr == "user:read:chat user:write:chat"
+    check raw["scopes"].getStr == "user:read:chat user:write:chat"
     cleanTestDir()
     StoreDir = "data"
 
