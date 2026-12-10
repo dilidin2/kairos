@@ -129,7 +129,6 @@ proc makeMockContext*(pluginName: string, port: Port, dir = ""): PluginContext =
     expiresAt: epochTime() + 3600, scope: @[], userLogin: "botacc", userId: "777")
   let chat = newTwitchChat("111", "777", t, BotConfig(), tkBot)
   var config = BotConfig()
-  config.botName = "kairosbot"
   config.commandPrefix = "!"
   let base = getTempDir() / ("kairos_test_" & pluginName & "_" & $tmpCounter)
   let registry = newCommandRegistry()

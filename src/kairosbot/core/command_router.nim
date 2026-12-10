@@ -40,7 +40,7 @@ proc newCommandRouter*(
     registry: registry,
     handlers: initTable[string, CommandHandler](),
     config: config,
-    botName: config.botName,
+    botName: "", # anti-self-reply guard; bootstrap fills it from the auth token
     prefix: config.commandPrefix,
     subscribers: @[]
   )

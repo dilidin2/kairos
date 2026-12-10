@@ -66,7 +66,7 @@ proc bootstrap*(
   let token = await authenticate(tokenKind)
   let config = loadConfig(ConfigPath)
   initLogger()
-  info "Config loaded: bot=", config.botName, " channel=", config.channel,
+  info "Config loaded: bot=", token.userLogin, " channel=", config.channel,
        " prefix=", config.commandPrefix, " language=", config.botLanguage
   createDir(DataDir)
   let trophyTracker = newTrophyTracker(DataDir / "trophies.json")
@@ -81,7 +81,7 @@ proc bootstrap*(
   # not the display name from the config
   router.botName = token.userLogin
   # inter-bot HTTP bus (failure is non-fatal: the bot runs without it)
-  let peerBus = newPeerBus(config.botName, config.peerBus.kind, "0.1.0",
+  let peerBus = newPeerBus(token.userLogin, config.peerBus.kind, "0.1.0",
                            config.peerBus.host, Port(config.peerBus.port),
                            config.peerBus.peers)
   discard peerBus.start()

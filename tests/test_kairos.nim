@@ -158,7 +158,7 @@ suite "KairosEntry":
       ConfigPath = base / "bot_config.json"
       LogDir = base
       writeFile(ConfigPath, """
-        {"bot_name":"kairos","channel":"canale","command_prefix":"!",
+        {"channel":"canale","command_prefix":"!",
          "cooldown_default":30,
          "llm_server":{"host":"localhost","port":8099,"temperature":0.8},
          "quest_system":{"enabled":false,"periodic_quest_call":10,
@@ -170,7 +170,6 @@ suite "KairosEntry":
 
       let (config, chat, router, trophyTracker, attemptTracker, platform) =
         await bootstrap(tkBroadcaster)
-      check config.botName == "kairos"
       check chat.broadcasterId == "uid-broadcaster"
       check chat.botId == "uid-broadcaster"
       check chat.kind == tkBroadcaster

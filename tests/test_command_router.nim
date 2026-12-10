@@ -102,7 +102,6 @@ proc makeRouter(): CommandRouter =
     expiresAt: epochTime() + 3600, scope: @[], userLogin: "botacc", userId: "777")
   let chat = newTwitchChat("111", "777", t, BotConfig(), tkBot)
   var config = BotConfig()
-  config.botName = "kairosbot"
   config.commandPrefix = "!"
   let (attemptsPath, trophiesPath) = freshPaths()
   let registry = newCommandRegistry()
@@ -111,6 +110,8 @@ proc makeRouter(): CommandRouter =
     newCooldownTracker(),
     newAttemptTracker(attemptsPath),
     registry, config)
+  # anti-self-reply guard name; bootstrap sets it from the auth token
+  result.botName = "kairosbot"
 
 proc mkMsg(content: string, username = "mario", isBot = false): ChatMessage =
   ChatMessage(username: username, content: content, isBot: isBot, channel: "canale")

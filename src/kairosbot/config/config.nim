@@ -11,7 +11,6 @@ import ../paths
 ## Written once on first run so bot_config.json exists and is editable.
 const DEFAULT_CONFIG_JSON* = """
 {
-  "bot_name": "spellacervi",
   "channel": "",
   "command_prefix": "!",
   "cooldown_default": 30,
@@ -52,7 +51,6 @@ type
     peers*: Table[string, string]
 
   BotConfig* = object
-    botName*: string
     channel*: string
     commandPrefix*: string
     cooldownDefault*: float
@@ -155,7 +153,7 @@ proc loadConfig*(path: string = paths.configDir() / "bot_config.json"): BotConfi
     writeFile(path, DEFAULT_CONFIG_JSON)
   let json = loadJson(path)
 
-  const needed = ["bot_name", "channel", "command_prefix", "cooldown_default", "llm_server", "quest_system", "peerbus"]
+  const needed = ["channel", "command_prefix", "cooldown_default", "llm_server", "quest_system", "peerbus"]
 
   for key in needed:
     if not json.hasKey(key):
@@ -171,7 +169,6 @@ proc loadConfig*(path: string = paths.configDir() / "bot_config.json"): BotConfi
   if json.hasKey("bot_language"): botLanguage = getStr(json["bot_language"])
 
   result = BotConfig(
-    botName: getStr(json["bot_name"]),
     channel: getStr(json["channel"]),
     commandPrefix: getStr(json["command_prefix"]),
     cooldownDefault: getFloat(json["cooldown_default"]),
