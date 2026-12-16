@@ -3,7 +3,7 @@
 srcDir = "src"
 
 author = "kairos"
-version = "0.1.5"
+version = "0.1.6"
 description = "Interactive Twitch chat bot with games, trophies and progression system"
 license = "MIT"
 
