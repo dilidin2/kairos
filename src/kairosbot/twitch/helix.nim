@@ -179,6 +179,26 @@ proc subscribeToChatMessages*(
   discard await makeHelixRequest(token, HttpPost, "/eventsub/subscriptions",
     body = body, clientId = clientId)
 
+proc listEventSubSubscriptions*(
+    token: string,
+    clientId: string = ""
+): Future[JsonNode] {.async.} =
+  ## GET /helix/eventsub/subscriptions - lists the caller's EventSub
+  ## subscriptions. Empty `clientId`: resolved via the shared fleet store.
+  result = await makeHelixRequest(token, HttpGet, "/eventsub/subscriptions",
+    clientId = clientId)
+
+proc deleteEventSubSubscription*(
+    token: string,
+    id: string,
+    clientId: string = ""
+): Future[void] {.async.} =
+  ## DELETE /helix/eventsub/subscriptions?id=<id> - deletes one subscription.
+  var query = initTable[string, string]()
+  query["id"] = id
+  discard await makeHelixRequest(token, HttpDelete, "/eventsub/subscriptions",
+    query = query, clientId = clientId)
+
 proc deleteChatMessage*(
     token: string,
     broadcasterId: string,

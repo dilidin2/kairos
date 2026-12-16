@@ -400,6 +400,8 @@ suite "Chat":
       let notif = """{"metadata":{"message_type":"notification"},"payload":{"event":{"chatter_user_login":"mario","broadcaster_user_login":"canale","message":{"text":"ehi"},"badges":{}}}}"""
       resetWsMocks(@[@[welcome, notif]])
       httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
+      # the startup stale-sub cleanup lists subscriptions first (GET)
+      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
       useMockHttp(Port(18774))
       discard waitFor(startHttpServer(Port(18774)))
       discard waitFor(startWsServer(Port(18780)))
@@ -427,6 +429,8 @@ suite "Chat":
       resetWsMocks(@[@[welcome1], @[welcome2]], @[false, true])
       httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
       httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
+      # the startup stale-sub cleanup lists subscriptions first (GET)
+      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
       useMockHttp(Port(18775))
       discard waitFor(startHttpServer(Port(18775)))
       discard waitFor(startWsServer(Port(18781)))
@@ -453,6 +457,8 @@ suite "Chat":
       # conn 2: welcome of the new session
       resetWsMocks(@[@[welcome1, reconnect], @[welcome2]], @[true, true])
       httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
+      # the startup stale-sub cleanup lists subscriptions first (GET)
+      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
       useMockHttp(Port(18776))
       discard waitFor(startHttpServer(Port(18776)))
       discard waitFor(startWsServer(Port(18782)))
@@ -472,3 +478,53 @@ suite "Chat":
       await disconnect(chat)
       WsUrl = "wss://eventsub.wss.twitch.tv/ws"
     waitFor(runTest())
+
+suite "Stale EventSub subscription reaping":
+  # pickStaleSubscriptions is pure: the listing body in, (id, connected_at)
+  # pairs out. No HTTP, no clock: the caller passes the current epoch.
+
+  proc subNode(id: string, status: string, connectedAt: string,
+               broadcasterId = "111", botId = "777"): JsonNode =
+    %*{
+      "id": id,
+      "type": "channel.chat.message",
+      "status": status,
+      "condition": {
+        "broadcaster_user_id": broadcasterId,
+        "user_id": botId,
+      },
+      "transport": {
+        "method": "websocket",
+        "session_id": "sess",
+        "connected_at": connectedAt,
+      },
+    }
+
+  # 2026-12-15T22:00:00Z as epoch seconds
+  let nowEpoch = float(parse("2026-12-15T22:00:00Z", "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                       utc()).toTime().toUnix())
+
+  test "picks old disconnected subs and skips the rest":
+    let body = %*{"data": [
+      # abandoned: disconnected an hour ago
+      subNode("aaa", "websocket_disconnected", "2026-12-15T21:00:00Z"),
+      # young: mid-reconnect via reconnect_url, must survive
+      subNode("bbb", "websocket_disconnected", "2026-12-15T21:59:00Z"),
+      # live session, must survive
+      subNode("ccc", "enabled", "2026-12-15T10:00:00Z"),
+      # different channel, must survive
+      subNode("ddd", "websocket_disconnected", "2026-12-15T10:00:00Z",
+              broadcasterId = "999"),
+      # different bot, must survive
+      subNode("eee", "websocket_disconnected", "2026-12-15T10:00:00Z",
+              botId = "888"),
+      # no timestamp: abandoned by definition
+      subNode("fff", "websocket_disconnected", ""),
+    ]}
+    let picked = pickStaleSubscriptions(body, "111", "777", nowEpoch)
+    check picked.mapIt(it[0]) == @["aaa", "fff"]
+    check picked[0][1] == "2026-12-15T21:00:00Z"
+
+  test "empty or missing data picks nothing":
+    check pickStaleSubscriptions(%*{}, "111", "777", nowEpoch).len == 0
+    check pickStaleSubscriptions(%*{"data": []}, "111", "777", nowEpoch).len == 0

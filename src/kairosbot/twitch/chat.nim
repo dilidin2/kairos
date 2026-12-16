@@ -50,6 +50,10 @@ var
 const
   DefaultKeepaliveTimeoutSec* = 10.0
   DefaultReconnectBackoffMs* = 3000
+  ## A `websocket_disconnected` subscription younger than this is left alone:
+  ## reconnect_url recovery happens within seconds, so a subscription
+  ## disconnected for minutes is abandoned.
+  StaleSubMinAgeSec* = 300.0
 
 # --- Construction ---------------------------------------------------------------
 
@@ -146,6 +150,69 @@ proc withFreshToken*(chat: TwitchChat,
     chat.token = reloaded.get()
     await call(chat.token.accessToken)
 
+proc pickStaleSubscriptions*(
+    body: JsonNode,
+    broadcasterId: string,
+    botId: string,
+    nowEpoch: float
+): seq[(string, string)] =
+  ## Picks the subscriptions to delete from a `GET /eventsub/subscriptions`
+  ## response body (`body`, uses the `.data` array): same type
+  ## (channel.chat.message) and condition, status `websocket_disconnected`,
+  ## and `transport.connected_at` older than `StaleSubMinAgeSec` (a missing
+  ## or unparseable timestamp counts as abandoned). Returns `(id,
+  ## connected_at)` pairs.
+  result = @[]
+  if body.isNil or not body.hasKey("data"):
+    return
+  for s in body["data"].elems:
+    if s{"type"}.getStr != "channel.chat.message":
+      continue
+    let cond = s{"condition"}
+    if cond{"broadcaster_user_id"}.getStr != broadcasterId:
+      continue
+    if cond{"user_id"}.getStr != botId:
+      continue
+    if s{"status"}.getStr != "websocket_disconnected":
+      continue
+    let connectedAt = s{"transport", "connected_at"}.getStr
+    var abandoned = true
+    if connectedAt.len > 0:
+      try:
+        let ts = parse(connectedAt, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc())
+        abandoned = (nowEpoch - float(ts.toTime().toUnix())) >= StaleSubMinAgeSec
+      except CatchableError:
+        discard # unparseable timestamp: treat as abandoned
+    if abandoned:
+      result.add((s{"id"}.getStr, connectedAt))
+
+proc reapStaleChatSubscriptions*(chat: TwitchChat) {.async.} =
+  ## Deletes abandoned chat-message subscriptions: same type and condition,
+  ## status `websocket_disconnected`, disconnected for at least
+  ## `StaleSubMinAgeSec`.
+  ##
+  ## Twitch counts disconnected-but-not-reaped subscriptions against the cap
+  ## of 3 per type+condition, so stale ones left by a dead process block new
+  ## subscriptions with HTTP 429. The age threshold protects subs mid-reconnect
+  ## via `reconnect_url`: they reconnect within seconds, so only subs
+  ## disconnected for minutes are touched. Best-effort: failures are logged
+  ## and skipped.
+  try:
+    await withFreshToken(chat, proc (token: string) {.async.} =
+      let listing = await listEventSubSubscriptions(token)
+      let stale = pickStaleSubscriptions(
+        listing, chat.broadcasterId, chat.botId, epochTime())
+      for (id, connectedAt) in stale:
+        try:
+          await deleteEventSubSubscription(token, id)
+          info "Reaped stale EventSub subscription " & id &
+               " (connected_at=" & connectedAt & ")"
+        except CatchableError as e:
+          warn "Could not delete stale EventSub subscription " & id &
+               ": " & e.msg)
+  except CatchableError as e:
+    warn "Stale EventSub subscription cleanup failed: " & e.msg
+
 proc handleSessionWelcome*(chat: TwitchChat, data: JsonNode) {.async.} =
   ## session_welcome: saves the session_id and subscribes to channel.chat.message
   ## (from here, not before: the session_id only exists after the welcome)
@@ -159,8 +226,14 @@ proc handleSessionWelcome*(chat: TwitchChat, data: JsonNode) {.async.} =
         chat.broadcasterId, chat.botId, chat.sessionId))
     info "channel.chat.message subscription succeeded"
   except CatchableError as e:
-    # a failure (even after a token refresh) is logged, not propagated
+    # A failure (typically HTTP 429 "maximum subscriptions with type and
+    # condition exceeded": stale disconnected subs fill the cap) is logged,
+    # the stale subs are reaped, and the socket is dropped so the listen
+    # loop reconnects fresh and retries the subscription.
     error "Subscribe failed: " & e.msg
+    await reapStaleChatSubscriptions(chat)
+    if chat.ws != nil:
+      chat.ws.hangup()
 
 proc handleSessionKeepalive*(chat: TwitchChat, data: JsonNode) =
   ## session_keepalive: heartbeat, updates the timestamp
@@ -260,6 +333,11 @@ proc listenTask(chat: TwitchChat) {.async.} =
   chat.listenActive = true
   defer:
     chat.listenActive = false
+
+  # Startup cleanup: stale subscriptions from a previous process count
+  # against Twitch's cap of 3 per type+condition and block new subscriptions
+  # with HTTP 429.
+  await reapStaleChatSubscriptions(chat)
 
   while not chat.shuttingDown:
     var ws = chat.ws
