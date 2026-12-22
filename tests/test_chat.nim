@@ -13,6 +13,13 @@ import ../src/kairosbot/twitch/helix
 auth.StoreDir = getTempDir() / "kairos_test_chat_data"
 createDir(auth.StoreDir)
 
+# The owned-subscription id file: keep it out of the real state dir
+OwnSubIdPath = getTempDir() / "kairos_test_chat_own_sub.json"
+
+# A subscribe response like the real API sends: 202 with the new subscription
+# id in data[0].id
+let subscribeResponse = $(%*{"data": [{"id": "sub-1"}]})
+
 # --- Mock WebSocket server (handmade: handshake + text frames) -----------
 
 proc wsAcceptKey(key: string): string =
@@ -243,6 +250,12 @@ proc makeChat(port: Port): TwitchChat =
 
 suite "Chat":
 
+  setup:
+    # A recorded id from a previous test would make the startup cleanup
+    # delete a subscription that the mock does not know about.
+    if fileExists(OwnSubIdPath):
+      removeFile(OwnSubIdPath)
+
   test "parseEventType recognizes all types":
     check parseEventType(%*{"metadata": {"message_type": "session_welcome"}}) == emtSessionWelcome
     check parseEventType(%*{"metadata": {"message_type": "session_keepalive"}}) == emtSessionKeepalive
@@ -293,7 +306,7 @@ suite "Chat":
       "metadata": {"message_type": "session_welcome"},
       "payload": {"session": {"id": "sess-abc"}}
     }
-    httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
+    httpMockOne("/helix/eventsub/subscriptions", 202, subscribeResponse)
     useMockHttp(Port(18771))
     discard waitFor(startHttpServer(Port(18771)))
 
@@ -399,9 +412,7 @@ suite "Chat":
       let welcome = """{"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"sess-1"}}}"""
       let notif = """{"metadata":{"message_type":"notification"},"payload":{"event":{"chatter_user_login":"mario","broadcaster_user_login":"canale","message":{"text":"ehi"},"badges":{}}}}"""
       resetWsMocks(@[@[welcome, notif]])
-      httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
-      # the startup stale-sub cleanup lists subscriptions first (GET)
-      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
+      httpMockOne("/helix/eventsub/subscriptions", 202, subscribeResponse)
       useMockHttp(Port(18774))
       discard waitFor(startHttpServer(Port(18774)))
       discard waitFor(startWsServer(Port(18780)))
@@ -427,10 +438,8 @@ suite "Chat":
       let welcome2 = """{"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"sess-B"}}}"""
       # first connection: welcome then drop; second: welcome and stays open
       resetWsMocks(@[@[welcome1], @[welcome2]], @[false, true])
-      httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
-      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
-      # the startup stale-sub cleanup lists subscriptions first (GET)
-      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
+      httpMockOne("/helix/eventsub/subscriptions", 202, subscribeResponse)
+      httpMockAdd("/helix/eventsub/subscriptions", 202, subscribeResponse)
       useMockHttp(Port(18775))
       discard waitFor(startHttpServer(Port(18775)))
       discard waitFor(startWsServer(Port(18781)))
@@ -456,9 +465,7 @@ suite "Chat":
       # conn 1: welcome + reconnect (then stays open until the bot closes);
       # conn 2: welcome of the new session
       resetWsMocks(@[@[welcome1, reconnect], @[welcome2]], @[true, true])
-      httpMockOne("/helix/eventsub/subscriptions", 200, "{}")
-      # the startup stale-sub cleanup lists subscriptions first (GET)
-      httpMockAdd("/helix/eventsub/subscriptions", 200, "{}")
+      httpMockOne("/helix/eventsub/subscriptions", 202, subscribeResponse)
       useMockHttp(Port(18776))
       discard waitFor(startHttpServer(Port(18776)))
       discard waitFor(startWsServer(Port(18782)))
@@ -478,53 +485,40 @@ suite "Chat":
       await disconnect(chat)
       WsUrl = "wss://eventsub.wss.twitch.tv/ws"
     waitFor(runTest())
+suite "Owned EventSub subscription bookkeeping":
+  # The id file is what lets a crashed run free its own slot. Only these
+  # ids are ever deleted: scanning for subscriptions that look abandoned
+  # cuts the live feed of every other bot on the channel.
 
-suite "Stale EventSub subscription reaping":
-  # pickStaleSubscriptions is pure: the listing body in, (id, connected_at)
-  # pairs out. No HTTP, no clock: the caller passes the current epoch.
+  setup:
+    OwnSubIdPath = getTempDir() / "kairos_test_own_sub.json"
+    if fileExists(OwnSubIdPath):
+      removeFile(OwnSubIdPath)
 
-  proc subNode(id: string, status: string, connectedAt: string,
-               broadcasterId = "111", botId = "777"): JsonNode =
-    %*{
-      "id": id,
-      "type": "channel.chat.message",
-      "status": status,
-      "condition": {
-        "broadcaster_user_id": broadcasterId,
-        "user_id": botId,
-      },
-      "transport": {
-        "method": "websocket",
-        "session_id": "sess",
-        "connected_at": connectedAt,
-      },
-    }
+  teardown:
+    if fileExists(OwnSubIdPath):
+      removeFile(OwnSubIdPath)
 
-  # 2026-12-15T22:00:00Z as epoch seconds
-  let nowEpoch = float(parse("2026-12-15T22:00:00Z", "yyyy-MM-dd'T'HH:mm:ss'Z'",
-                       utc()).toTime().toUnix())
+  test "write, read and clear round-trip":
+    check readOwnSubId() == ""
+    writeOwnSubId("abc-123")
+    check readOwnSubId() == "abc-123"
+    clearOwnSubId()
+    check not fileExists(OwnSubIdPath)
+    check readOwnSubId() == ""
 
-  test "picks old disconnected subs and skips the rest":
-    let body = %*{"data": [
-      # abandoned: disconnected an hour ago
-      subNode("aaa", "websocket_disconnected", "2026-12-15T21:00:00Z"),
-      # young: mid-reconnect via reconnect_url, must survive
-      subNode("bbb", "websocket_disconnected", "2026-12-15T21:59:00Z"),
-      # live session, must survive
-      subNode("ccc", "enabled", "2026-12-15T10:00:00Z"),
-      # different channel, must survive
-      subNode("ddd", "websocket_disconnected", "2026-12-15T10:00:00Z",
-              broadcasterId = "999"),
-      # different bot, must survive
-      subNode("eee", "websocket_disconnected", "2026-12-15T10:00:00Z",
-              botId = "888"),
-      # no timestamp: abandoned by definition
-      subNode("fff", "websocket_disconnected", ""),
-    ]}
-    let picked = pickStaleSubscriptions(body, "111", "777", nowEpoch)
-    check picked.mapIt(it[0]) == @["aaa", "fff"]
-    check picked[0][1] == "2026-12-15T21:00:00Z"
+  test "a corrupt file reads as no id":
+    writeOwnSubId("abc-123")
+    writeFile(OwnSubIdPath, "not json")
+    check readOwnSubId() == ""
 
-  test "empty or missing data picks nothing":
-    check pickStaleSubscriptions(%*{}, "111", "777", nowEpoch).len == 0
-    check pickStaleSubscriptions(%*{"data": []}, "111", "777", nowEpoch).len == 0
+  test "reconnect delay grows with subscribe failures and stops":
+    let t = TokenSet(accessToken: "fake-token", refreshToken: "fake-rt",
+      expiresAt: epochTime() + 3600, scope: @[], userLogin: "botacc",
+      userId: "777")
+    var c = newTwitchChat("111", "777", t, BotConfig(), tkBot)
+    check reconnectDelayMs(c) == DefaultReconnectBackoffMs # no failure yet
+    c.subscribeFailures = 2
+    check reconnectDelayMs(c) == DefaultReconnectBackoffMs * 2
+    c.subscribeFailures = 50
+    check reconnectDelayMs(c) == MaxReconnectBackoffMs

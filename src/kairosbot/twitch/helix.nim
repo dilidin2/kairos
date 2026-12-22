@@ -160,9 +160,11 @@ proc subscribeToChatMessages*(
     botId: string,
     sessionId: string,
     clientId: string = ""
-): Future[void] {.async.} =
+): Future[string] {.async.} =
   ## POST /helix/eventsub/subscriptions - subscribes to channel.chat.message
-  ## Empty `clientId`: resolved via the shared fleet store (fleetClientId).
+  ## and returns the new subscription id, so the caller can free that slot
+  ## later and only ever deletes ids it wrote itself. Empty `clientId`:
+  ## resolved via the shared fleet store (fleetClientId).
   let body = %*{
     "type": "channel.chat.message",
     "version": "1",
@@ -176,8 +178,12 @@ proc subscribeToChatMessages*(
     }
   }
 
-  discard await makeHelixRequest(token, HttpPost, "/eventsub/subscriptions",
+  let response = await makeHelixRequest(token, HttpPost, "/eventsub/subscriptions",
     body = body, clientId = clientId)
+  if response.hasKey("data") and response["data"].kind == JArray and
+      response["data"].len > 0:
+    return response["data"][0]{"id"}.getStr
+  return ""
 
 proc listEventSubSubscriptions*(
     token: string,

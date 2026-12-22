@@ -1,7 +1,8 @@
-import std/[asyncdispatch, json, strutils, times, logging, options]
+import std/[asyncdispatch, json, os, strutils, times, logging, options]
 import ws
 
 import ../config/config
+import ../paths
 import ../twitch/auth
 import ../twitch/helix
 
@@ -40,20 +41,23 @@ type
     lastMessageAt*: float
     keepaliveTimeoutSec*: float
     reconnectBackoffMs*: int
+    ## Consecutive subscribe failures: drives the reconnect backoff, so a
+    ## permanent HTTP 429 does not turn into a fixed-rate retry storm.
+    subscribeFailures*: int
     listenActive*: bool
     watchdogActive*: bool
 
 var
   ## `var` (not `const`) so tests can point it at a local mock
   WsUrl* = "wss://eventsub.wss.twitch.tv/ws"
+  ## `var` for the same reason: tests point it at a temporary file.
+  OwnSubIdPath* = paths.stateDir() / "eventsub_own.json"
 
 const
   DefaultKeepaliveTimeoutSec* = 10.0
   DefaultReconnectBackoffMs* = 3000
-  ## A `websocket_disconnected` subscription younger than this is left alone:
-  ## reconnect_url recovery happens within seconds, so a subscription
-  ## disconnected for minutes is abandoned.
-  StaleSubMinAgeSec* = 300.0
+  ## Ceiling of the subscribe-failure backoff (5 minutes).
+  MaxReconnectBackoffMs* = 300_000
 
 # --- Construction ---------------------------------------------------------------
 
@@ -150,88 +154,97 @@ proc withFreshToken*(chat: TwitchChat,
     chat.token = reloaded.get()
     await call(chat.token.accessToken)
 
-proc pickStaleSubscriptions*(
-    body: JsonNode,
-    broadcasterId: string,
-    botId: string,
-    nowEpoch: float
-): seq[(string, string)] =
-  ## Picks the subscriptions to delete from a `GET /eventsub/subscriptions`
-  ## response body (`body`, uses the `.data` array): same type
-  ## (channel.chat.message) and condition, status `websocket_disconnected`,
-  ## and `transport.connected_at` older than `StaleSubMinAgeSec` (a missing
-  ## or unparseable timestamp counts as abandoned). Returns `(id,
-  ## connected_at)` pairs.
-  result = @[]
-  if body.isNil or not body.hasKey("data"):
-    return
-  for s in body["data"].elems:
-    if s{"type"}.getStr != "channel.chat.message":
-      continue
-    let cond = s{"condition"}
-    if cond{"broadcaster_user_id"}.getStr != broadcasterId:
-      continue
-    if cond{"user_id"}.getStr != botId:
-      continue
-    if s{"status"}.getStr != "websocket_disconnected":
-      continue
-    let connectedAt = s{"transport", "connected_at"}.getStr
-    var abandoned = true
-    if connectedAt.len > 0:
-      try:
-        let ts = parse(connectedAt, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc())
-        abandoned = (nowEpoch - float(ts.toTime().toUnix())) >= StaleSubMinAgeSec
-      except CatchableError:
-        discard # unparseable timestamp: treat as abandoned
-    if abandoned:
-      result.add((s{"id"}.getStr, connectedAt))
+# --- Owned subscription bookkeeping ------------------------------------------
 
-proc reapStaleChatSubscriptions*(chat: TwitchChat) {.async.} =
-  ## Deletes abandoned chat-message subscriptions: same type and condition,
-  ## status `websocket_disconnected`, disconnected for at least
-  ## `StaleSubMinAgeSec`.
+proc readOwnSubId*(): string =
+  ## The subscription id this process recorded, "" when the file is missing,
+  ## unreadable or corrupt.
+  if not fileExists(OwnSubIdPath):
+    return ""
+  try:
+    return parseFile(OwnSubIdPath){"subscriptionId"}.getStr
+  except CatchableError:
+    return ""
+
+proc writeOwnSubId*(id: string) =
+  ## Records the id of the subscription this process owns, so a crash or a
+  ## `kill -9` cannot leave one of Twitch's 3 slots per type+condition
+  ## occupied with no way to find it again.
+  try:
+    createDir(OwnSubIdPath.parentDir)
+    writeFile(OwnSubIdPath, $(%*{"subscriptionId": id}))
+  except CatchableError as exc:
+    warn "Could not record the EventSub subscription id: " & exc.msg
+
+proc clearOwnSubId*() =
+  ## Forgets the recorded id. Used when the subscription is already gone.
+  try:
+    if fileExists(OwnSubIdPath):
+      removeFile(OwnSubIdPath)
+  except CatchableError:
+    discard
+
+func reconnectDelayMs*(chat: TwitchChat): int =
+  ## Reconnect delay: doubles with consecutive subscribe failures and stops
+  ## at `MaxReconnectBackoffMs`. A socket that connects but cannot subscribe
+  ## must slow down, or a full subscription cap becomes a retry storm.
+  let exponent = min(max(1, chat.subscribeFailures) - 1, 7) # 2^7 is past the cap
+  result = min(chat.reconnectBackoffMs * (1 shl exponent), MaxReconnectBackoffMs)
+
+proc freeOwnSubscriptions*(chat: TwitchChat) {.async.} =
+  ## Deletes the subscription a previous run of this process left behind
+  ## (crash, `kill -9`), so its slot is free again.
   ##
-  ## Twitch counts disconnected-but-not-reaped subscriptions against the cap
-  ## of 3 per type+condition, so stale ones left by a dead process block new
-  ## subscriptions with HTTP 429. The age threshold protects subs mid-reconnect
-  ## via `reconnect_url`: they reconnect within seconds, so only subs
-  ## disconnected for minutes are touched. Best-effort: failures are logged
-  ## and skipped.
+  ## Only our own recorded id is ever deleted. Listing the subscriptions and
+  ## deleting the ones that look abandoned cuts the live feed of every other
+  ## bot listening to the same channel: that is how one bot used to silence
+  ## another.
+  let id = readOwnSubId()
+  clearOwnSubId()
+  if id.len == 0:
+    return
   try:
     await withFreshToken(chat, proc (token: string) {.async.} =
-      let listing = await listEventSubSubscriptions(token)
-      let stale = pickStaleSubscriptions(
-        listing, chat.broadcasterId, chat.botId, epochTime())
-      for (id, connectedAt) in stale:
-        try:
-          await deleteEventSubSubscription(token, id)
-          info "Reaped stale EventSub subscription " & id &
-               " (connected_at=" & connectedAt & ")"
-        except CatchableError as e:
-          warn "Could not delete stale EventSub subscription " & id &
-               ": " & e.msg)
-  except CatchableError as e:
-    warn "Stale EventSub subscription cleanup failed: " & e.msg
-
+      await deleteEventSubSubscription(token, id))
+    info "Freed EventSub subscription left by a previous run (" & id & ")"
+  except CatchableError as exc:
+    warn "Could not free EventSub subscription " & id & ": " & exc.msg
 proc handleSessionWelcome*(chat: TwitchChat, data: JsonNode) {.async.} =
   ## session_welcome: saves the session_id and subscribes to channel.chat.message
   ## (from here, not before: the session_id only exists after the welcome)
   chat.sessionId = data["payload"]["session"]["id"].getStr
   info "EventSub session_id: " & chat.sessionId
 
+  var subId = ""
   try:
     await withFreshToken(chat, proc (token: string) {.async.} =
-      await subscribeToChatMessages(
+      subId = await subscribeToChatMessages(
         token,
         chat.broadcasterId, chat.botId, chat.sessionId))
-    info "channel.chat.message subscription succeeded"
+    if subId.len == 0:
+      raise newException(CatchableError,
+        "subscribe response carried no subscription id")
+    chat.subscribeFailures = 0
+    info "channel.chat.message subscription succeeded (sub_id=" & subId & ")"
+    # A re-subscribe mints a new id: free the superseded one, or every
+    # reconnect spends one of the 3 slots until this process locks itself out.
+    let superseded = readOwnSubId()
+    writeOwnSubId(subId)
+    if superseded.len > 0 and superseded != subId:
+      try:
+        await withFreshToken(chat, proc (token: string) {.async.} =
+          await deleteEventSubSubscription(token, superseded))
+        info "Freed superseded EventSub subscription (" & superseded & ")"
+      except CatchableError as exc:
+        warn "Could not free superseded EventSub subscription " &
+            superseded & ": " & exc.msg
   except CatchableError as e:
-    # A failure (typically HTTP 429 "maximum subscriptions with type and
-    # condition exceeded": stale disconnected subs fill the cap) is logged,
-    # the stale subs are reaped, and the socket is dropped so the listen
-    # loop reconnects fresh and retries the subscription.
+    # A failure is usually HTTP 429 "maximum subscriptions with type and
+    # condition exceeded": the 3 slots are held by other processes, and
+    # deleting one of them would cut a healthy peer's feed. Slow down and
+    # retry instead (see `reconnectDelayMs`).
+    chat.subscribeFailures += 1
     error "Subscribe failed: " & e.msg
-    await reapStaleChatSubscriptions(chat)
     if chat.ws != nil:
       chat.ws.hangup()
 
@@ -334,10 +347,11 @@ proc listenTask(chat: TwitchChat) {.async.} =
   defer:
     chat.listenActive = false
 
-  # Startup cleanup: stale subscriptions from a previous process count
-  # against Twitch's cap of 3 per type+condition and block new subscriptions
-  # with HTTP 429.
-  await reapStaleChatSubscriptions(chat)
+  # Startup cleanup: a previous run of this process (crash, `kill -9`) can
+  # leave its own subscription registered, and that slot counts against
+  # Twitch's cap of 3 per type+condition. Only the id we wrote ourselves is
+  # deleted: other bots' subscriptions are never touched.
+  await freeOwnSubscriptions(chat)
 
   while not chat.shuttingDown:
     var ws = chat.ws
@@ -349,7 +363,7 @@ proc listenTask(chat: TwitchChat) {.async.} =
         info "Connected to the EventSub WebSocket"
       except CatchableError as e:
         warn "EventSub connection failed: " & e.msg
-        await sleepAsync(chat.reconnectBackoffMs)
+        await sleepAsync(reconnectDelayMs(chat))
         continue
 
     # listen while the connection holds (or is not swapped by the reconnect)
@@ -373,7 +387,7 @@ proc listenTask(chat: TwitchChat) {.async.} =
     # otherwise handleSessionReconnect already closed the old one and swapped chat.ws
 
     if not chat.shuttingDown:
-      await sleepAsync(chat.reconnectBackoffMs)
+      await sleepAsync(reconnectDelayMs(chat))
 
 proc connect*(chat: TwitchChat) {.async.} =
   ## Connects to the EventSub WebSocket and starts the listen loop + watchdog

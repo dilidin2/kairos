@@ -154,13 +154,15 @@ suite "Helix":
       caughtCode = e.code
     check caughtCode == 500
 
-  test "subscribeToChatMessages sends the EventSub request":
-    mockOne("/eventsub/subscriptions", 200, "{}")
+  test "subscribeToChatMessages sends the EventSub request and returns the id":
+    mockOne("/eventsub/subscriptions", 202, """{"data":[{"id":"sub-42"}]}""")
     useMock(Port(18748))
     discard waitFor(startMockServer(Port(18748)))
 
-    waitFor(subscribeToChatMessages("fake-token", "client-id", "111", "222", "session-abc"))
+    let id = waitFor(
+      subscribeToChatMessages("fake-token", "client-id", "111", "222", "session-abc"))
     check mockRequests == @["POST /eventsub/subscriptions"]
+    check id == "sub-42"
 
   test "getEventSubWebSocketUrl returns the standard URL":
     check getEventSubWebSocketUrl() == "wss://eventsub.wss.twitch.tv/ws"
