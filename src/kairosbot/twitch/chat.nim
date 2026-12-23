@@ -4,6 +4,7 @@ import ws
 import ../config/config
 import ../paths
 import ../twitch/auth
+import ../twitch/gateway
 import ../twitch/helix
 
 type
@@ -58,6 +59,11 @@ const
   DefaultReconnectBackoffMs* = 3000
   ## Ceiling of the subscribe-failure backoff (5 minutes).
   MaxReconnectBackoffMs* = 300_000
+  ## Gateway feed: poll interval, consecutive misses that end a session, and
+  ## how many sessions to try before settling on the direct connection.
+  GatewayPollIntervalMs* = 1000
+  GatewayPollMisses* = 6
+  GatewaySessions* = 2
 
 # --- Construction ---------------------------------------------------------------
 
@@ -389,8 +395,61 @@ proc listenTask(chat: TwitchChat) {.async.} =
     if not chat.shuttingDown:
       await sleepAsync(reconnectDelayMs(chat))
 
+proc gatewayListenTask*(chat: TwitchChat) {.async.} =
+  ## Pulls the feed from the fleet gateway and hands it to the same handler
+  ## the socket path uses (ADR-002).
+  ##
+  ## Two sessions are tried before kairos falls back to its own EventSub
+  ## connection: a gateway that blinks must not silence the bot for good.
+  for _ in 1 .. GatewaySessions:
+    var cursor = 0.BiggestInt
+    var misses = 0
+    while not chat.shuttingDown:
+      let batch = await gateway.poll(cursor)
+      if batch.isNone:
+        inc misses
+        if misses >= GatewayPollMisses:
+          warn "Chat gateway stopped answering"
+          break
+        await sleepAsync(GatewayPollIntervalMs)
+        continue
+      misses = 0
+
+      let data = batch.get
+      if data.dropped:
+        warn "Chat gateway dropped messages, resuming from cursor " & $data.cursor
+      for event in data.events:
+        # Rebuilt in the shape the socket delivers, so one parser and one
+        # filter serve both sources.
+        handleNotification(chat, %*{"payload": %*{"event": event}})
+      cursor = data.cursor
+
+      # Drain without waiting while the feed is busy; idle feeds are polled
+      # once a second.
+      if data.events.len == 0:
+        await sleepAsync(GatewayPollIntervalMs)
+
+    if chat.shuttingDown:
+      return
+
+  info "Falling back to our own EventSub subscription"
+  asyncCheck listenTask(chat)
+
 proc connect*(chat: TwitchChat) {.async.} =
   ## Connects to the EventSub WebSocket and starts the listen loop + watchdog
+  ##
+  ## The fleet chat gateway wins when it answers (ADR-002): it holds the one
+  ## `channel.chat.message` subscription every bot shares, so kairos does not
+  ## have to hold its own. Without it, the direct connection below is the
+  ## standalone path.
+  if await gateway.probe():
+    info "Chat gateway at " & gateway.GatewayUrl & " is up, using it instead of our own subscription"
+    # Gateway mode holds no subscription, so an id left behind by an earlier
+    # run of this process only wastes one of Twitch's slots.
+    await freeOwnSubscriptions(chat)
+    asyncCheck gatewayListenTask(chat)
+    return
+
   chat.ws = await newWebSocket(WsUrl)
   chat.lastMessageAt = epochTime()
   info "Connected to " & WsUrl
