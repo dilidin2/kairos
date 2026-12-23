@@ -158,6 +158,7 @@ proc seedDefaults() =
 proc main() {.async.} =
   ## Main function: CLI parsing, bootstrap, start, wait for shutdown
   seedDefaults()
+  requireAuthCli()
   let isBot = parseCliArgs()
   var tokenKind: TokenKind
   if not isBot:

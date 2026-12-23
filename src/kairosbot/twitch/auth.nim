@@ -119,6 +119,28 @@ proc runAuthCli*(args: string): int {.raises: [].} =
   except CatchableError:
     result = 127
 
+proc authCliAvailable*(): bool {.raises: [].} =
+  ## True when the twitch-auth CLI is on PATH. Checked without running it, so
+  ## a broken install cannot start a side effect.
+  try:
+    findExe("twitch-auth") != ""
+  except CatchableError:
+    false
+
+proc requireAuthCli*() =
+  ## Fails at startup instead of mid-stream.
+  ##
+  ## kairos never refreshes a token by itself: it shells out to this CLI when
+  ## the token expires, which in practice means during a live stream. Without
+  ## the binary the bot would run happily until the first expiry and then die
+  ## on air, so an unusable install is refused up front.
+  if not authCliAvailable():
+    stderr.writeLine "kairos: twitch-auth CLI not found on PATH. kairos cannot " &
+      "log in or refresh tokens without it, and would stop at the first token " &
+      "expiry, in the middle of a stream. Install it and put it on PATH, " &
+      "for example ~/.local/bin/twitch-auth."
+    quit(1)
+
 proc authenticate*(kind: TokenKind): Future[TokenSet] {.async.} =
   ## Authentication through the shared twitch-auth store. kairos does NO
   ## OAuth itself:

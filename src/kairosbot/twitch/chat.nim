@@ -150,6 +150,10 @@ proc withFreshToken*(chat: TwitchChat,
     # expired token: refresh through the shared CLI and retry ONCE
     warn "Token expired, refreshing via twitch-auth..."
     let code = runAuthCli("refresh " & tokenKindToString(chat.kind))
+    if code == 127:
+      raise newException(TokenExpiredError,
+        "twitch-auth CLI not found on PATH: kairos cannot refresh the token. " &
+        "Install it and put it on PATH, e.g. ~/.local/bin/twitch-auth")
     if code != 0:
       raise newException(TokenExpiredError,
         "twitch-auth refresh failed (exit " & $code & ")")
